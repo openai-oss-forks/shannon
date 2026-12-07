@@ -8,18 +8,16 @@
 
 import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import {
-  createAgentSession,
   defineTool,
   getAgentDir,
   type ModelRuntime,
   type ResourceLoader,
   SessionManager,
-  SettingsManager,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { type LoggableAgentName, normalizeSemanticLabel } from '../../audit/safe-fields.js';
-import { PI_RETRY_SETTINGS } from './retry-settings.js';
+import { createBudgetedAgentSession as createAgentSession, createSessionSettings } from './session-budgets.js';
 import { PI_THINKING_LEVEL } from './thinking-level.js';
 import { TraceEmitter } from './trace-emitter.js';
 
@@ -141,10 +139,7 @@ export function createTaskTool(config: TaskToolContext): ToolDefinition {
           tools: CHILD_TOOLS,
           modelRuntime: config.modelRuntime,
           sessionManager: SessionManager.inMemory(config.cwd),
-          settingsManager: SettingsManager.inMemory({
-            retry: PI_RETRY_SETTINGS,
-            compaction: { enabled: true },
-          }),
+          settingsManager: createSessionSettings(config.model),
         }));
 
         if (config.cancellationSignal?.aborted) {

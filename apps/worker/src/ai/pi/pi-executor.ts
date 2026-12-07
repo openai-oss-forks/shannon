@@ -14,12 +14,10 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import {
   type AgentSession,
   type AgentSessionEvent,
-  createAgentSession,
   DefaultResourceLoader,
   getAgentDir,
   type ResourceLoader,
   SessionManager,
-  SettingsManager,
   type Skill,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
@@ -45,7 +43,11 @@ import {
 import { createProgressManager } from '../progress-manager.js';
 import type { CapturedSubmitTool } from '../submit-tool.js';
 import { permissionSystemConfigExists, permissionSystemPackageDir } from './permission-system.js';
-import { PI_RETRY_SETTINGS } from './retry-settings.js';
+import {
+  createBudgetedAgentSession as createAgentSession,
+  createSessionSettings,
+  sessionBudgetExtension,
+} from './session-budgets.js';
 import { createGlobTool, createTodoWriteTool } from './session-tools.js';
 import { createTaskTool } from './task-tool.js';
 import { PI_THINKING_LEVEL } from './thinking-level.js';
@@ -97,6 +99,7 @@ async function buildResourceLoader(
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir: getAgentDir(),
+    extensionFactories: [sessionBudgetExtension],
     ...(additionalExtensionPaths.length > 0 && { additionalExtensionPaths }),
     ...(isBrowserAgent(agentName)
       ? {
@@ -312,8 +315,10 @@ export async function runPiPrompt(
   const tools = [...BUILTIN_TOOLS, ...customTools.map((t) => t.name)];
 
   let turnCount = 0;
-  let pendingError: PentestError | null = null;
-  // Bounded, non-sensitive facts about the failed turn, captured alongside pendingError so the
+  let lastAssistantStopReason: string | undefined;
+  let pendingProviderError: PentestError | null = null;
+  let pendingCompactionError: PentestError | null = null;
+  // Bounded, non-sensitive facts about the failed turn, captured alongside pendingProviderError so the
   // error log can distinguish a safeguard/refusal from a transport or tool-call lifecycle fault.
   let pendingProviderDetails: SafeProviderTurnDetails | null = null;
   // Declared out here so the catch can bill spend accrued before a failure.
@@ -339,9 +344,8 @@ export async function runPiPrompt(
       modelRuntime: selection.modelRuntime,
       sessionManager: SessionManager.inMemory(),
       // Temporal owns agent restarts, pi absorbs transport faults (see
-      // PI_RETRY_SETTINGS); compaction stays on to guard against context overflow
-      // on long agent runs.
-      settingsManager: SettingsManager.inMemory({ retry: PI_RETRY_SETTINGS, compaction: { enabled: true } }),
+      // retry-settings.ts); compaction uses separate input and summary budgets.
+      settingsManager: createSessionSettings(selection.model),
       resourceLoader,
     }));
 
@@ -358,6 +362,7 @@ export async function runPiPrompt(
         case 'turn_end': {
           turnCount += 1;
           const msg = event.message;
+          if (msg.role === 'assistant') lastAssistantStopReason = msg.stopReason;
           const text = extractAssistantText(msg);
           if (text.trim()) {
             progress.stop();
@@ -365,9 +370,11 @@ export async function runPiPrompt(
             progress.start();
           }
           if (msg.role === 'assistant' && msg.stopReason === 'error') {
-            pendingError = pendingError ?? providerTurnError(msg, 'Agent error', selection.model.contextWindow);
-            pendingProviderDetails =
-              pendingProviderDetails ?? safeProviderTurnDetails(msg, selection.model.contextWindow);
+            pendingProviderError = providerTurnError(msg, 'Agent error', selection.model.contextWindow);
+            pendingProviderDetails = safeProviderTurnDetails(msg, selection.model.contextWindow);
+          } else if (msg.role === 'assistant' && ['stop', 'toolUse', 'length'].includes(msg.stopReason)) {
+            pendingProviderError = null;
+            pendingProviderDetails = null;
           }
           break;
         }
@@ -393,8 +400,8 @@ export async function runPiPrompt(
         }
         case 'compaction_end':
           if (!event.aborted && !event.willRetry && event.errorMessage) {
-            pendingError =
-              pendingError ??
+            pendingCompactionError =
+              pendingCompactionError ??
               new PentestError(`Context compaction failed: ${event.errorMessage.slice(0, 200)}`, 'unknown', true);
           }
           break;
@@ -404,10 +411,18 @@ export async function runPiPrompt(
     });
 
     // 6. Run the agent to completion (resolves at agent_end).
+    if (cancellationSignal?.aborted) {
+      throw new PentestError('Agent execution was cancelled.', 'validation', false);
+    }
     await session.prompt(fullPrompt);
 
-    // 7. Surface any error captured during the run.
-    if (pendingError) throw pendingError;
+    // 7. A recovered provider error is not terminal, but cancellation and independent
+    //    compaction failures must never become successful completion.
+    if (cancellationSignal?.aborted || lastAssistantStopReason === 'aborted') {
+      throw new PentestError('Agent execution was cancelled.', 'validation', false);
+    }
+    if (pendingCompactionError) throw pendingCompactionError;
+    if (pendingProviderError) throw pendingProviderError;
 
     // 8. Read usage/cost and final text.
     const usage = totalUsage(session, childUsage);
@@ -441,15 +456,16 @@ export async function runPiPrompt(
     const err = error as Error & { code?: string; status?: number };
     const safeError = safeErrorFromUnknown(err);
     const retryable = isRetryableFailure(err);
+    const providerDetails = err === pendingProviderError ? pendingProviderDetails : null;
     await auditLogger.logError(safeError, duration, turnCount);
     await auditLogger.flush();
     await traceEmitter?.flush();
     progress.stop();
     outputLines(formatErrorOutput(safeError, execContext, duration, turnCount, retryable));
-    if (pendingProviderDetails) {
-      console.log(`  provider-turn: ${JSON.stringify(pendingProviderDetails)}`);
+    if (providerDetails) {
+      console.log(`  provider-turn: ${JSON.stringify(providerDetails)}`);
     }
-    await writeErrorLog(sourceDir, safeError, duration, turnCount, retryable, pendingProviderDetails ?? undefined);
+    await writeErrorLog(sourceDir, safeError, duration, turnCount, retryable, providerDetails ?? undefined);
 
     // A failed agent still spent money — on its own turns and, since Shannon's
     // prompts delegate the heavy work, mostly on `task` sub-agents. Both count

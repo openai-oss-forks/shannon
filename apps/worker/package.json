@@ -36,6 +36,7 @@
   "scripts": {
     "build": "tsc",
     "check": "tsc --noEmit",
+    "test:budgets": "tsc && node --test test/*.test.mjs",
     "clean": "rm -rf dist"
   },
   "dependencies": {

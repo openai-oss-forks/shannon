@@ -35,6 +35,9 @@ const CONFIG_MAP: readonly ConfigMapping[] = [
   // Core — base_url points any provider at a proxy or gateway
   { env: 'SHANNON_AI_MODEL', toml: 'core.model', type: 'string' },
   { env: 'SHANNON_AI_BASE_URL', toml: 'core.base_url', type: 'string' },
+  { env: 'SHANNON_AI_INPUT_LIMIT_TOKENS', toml: 'core.input_limit_tokens', type: 'number' },
+  { env: 'SHANNON_AI_INPUT_HEADROOM_TOKENS', toml: 'core.input_headroom_tokens', type: 'number' },
+  { env: 'SHANNON_AI_SUMMARY_MAX_OUTPUT_TOKENS', toml: 'core.summary_max_output_tokens', type: 'number' },
 
   // Anthropic
   { env: 'ANTHROPIC_API_KEY', toml: 'anthropic.api_key', type: 'string' },

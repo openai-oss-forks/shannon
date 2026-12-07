@@ -16,6 +16,8 @@ Source-build mode resolves credentials from:
 
 Environment variables always win, so you can override saved config for a single session without editing files.
 
+See [session budgets](session-budgets.md) to configure the compaction trigger and summary output limit.
+
 ## Create a Configuration File
 
 Copy and modify the example configuration:

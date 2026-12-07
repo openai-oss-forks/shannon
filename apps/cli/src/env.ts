@@ -31,6 +31,9 @@ import { AGENT_TIMEOUT_ENV, MAX_CONCURRENCY_ENV } from './run-limits.js';
 const COMMON_FORWARD_VARS = [
   'SHANNON_AI_MODEL',
   'SHANNON_AI_BASE_URL',
+  'SHANNON_AI_INPUT_LIMIT_TOKENS',
+  'SHANNON_AI_INPUT_HEADROOM_TOKENS',
+  'SHANNON_AI_SUMMARY_MAX_OUTPUT_TOKENS',
   // Opt-in debug flag: when set, the worker persists a bounded, sanitized snippet of a failed
   // provider turn's raw error message to error.log. Off by default; provider prose stays out of
   // durable state unless an operator deliberately enables it for a diagnosis.

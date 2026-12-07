@@ -8,12 +8,10 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import {
   type AgentSession,
   type AgentSessionEvent,
-  createAgentSession,
   DefaultResourceLoader,
   defineTool,
   getAgentDir,
   SessionManager,
-  SettingsManager,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
@@ -31,7 +29,11 @@ import type {
   CapellaAgentResponse,
   CapellaTool,
 } from './capella-agent-types.js';
-import { PI_RETRY_SETTINGS } from './retry-settings.js';
+import {
+  createBudgetedAgentSession as createAgentSession,
+  createSessionSettings,
+  sessionBudgetExtension,
+} from './session-budgets.js';
 import { PI_THINKING_LEVEL } from './thinking-level.js';
 
 const MAX_ERROR_LENGTH = 2_000;
@@ -371,10 +373,7 @@ class StandaloneCapellaAgentExecutor implements CapellaAgentExecutor {
         ? `${request.systemPrompt}\n\nYou MUST call submit_result exactly once as your final action. Do not output JSON as text.`
         : request.systemPrompt;
       const agentDir = getAgentDir();
-      const settingsManager = SettingsManager.inMemory({
-        retry: PI_RETRY_SETTINGS,
-        compaction: { enabled: true },
-      });
+      const settingsManager = createSessionSettings(selection.model);
 
       const resourceLoader = new DefaultResourceLoader({
         cwd: request.cwd,
@@ -383,6 +382,7 @@ class StandaloneCapellaAgentExecutor implements CapellaAgentExecutor {
         systemPrompt,
         appendSystemPrompt: [],
         noExtensions: true,
+        extensionFactories: [sessionBudgetExtension],
         noSkills: true,
         noPromptTemplates: true,
         noThemes: true,

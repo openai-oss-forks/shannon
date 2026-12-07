@@ -12,12 +12,10 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import {
   type AgentSession,
   type AgentSessionEvent,
-  createAgentSession,
   DefaultResourceLoader,
   defineTool,
   getAgentDir,
   SessionManager,
-  SettingsManager,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
@@ -28,7 +26,11 @@ import type { ModelSelection } from '../models.js';
 import type { ValidatingSubmitTool } from '../reconciliation/submit-validation.js';
 import { ConfinementError, compileRepositoryGlob, RepositoryConfinement } from '../sast/capella/tools/confinement.js';
 import { createCapellaRepositoryTools } from '../sast/capella/tools/repository-tools.js';
-import { PI_RETRY_SETTINGS } from './retry-settings.js';
+import {
+  createBudgetedAgentSession as createAgentSession,
+  createSessionSettings,
+  sessionBudgetExtension,
+} from './session-budgets.js';
 import { PI_THINKING_LEVEL } from './thinking-level.js';
 
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1_000;
@@ -505,10 +507,7 @@ class StandaloneTaskFormationExecutor implements TaskFormationExecutor {
       }
 
       const agentDir = getAgentDir();
-      const settingsManager = SettingsManager.inMemory({
-        retry: PI_RETRY_SETTINGS,
-        compaction: { enabled: true },
-      });
+      const settingsManager = createSessionSettings(selection.model);
       const resourceLoader = new DefaultResourceLoader({
         cwd: request.cwd,
         agentDir,
@@ -516,6 +515,7 @@ class StandaloneTaskFormationExecutor implements TaskFormationExecutor {
         systemPrompt: `${request.systemPrompt}${request.submitTool.directive ?? ''}`,
         appendSystemPrompt: [],
         noExtensions: true,
+        extensionFactories: [sessionBudgetExtension],
         noSkills: true,
         noPromptTemplates: true,
         noThemes: true,
